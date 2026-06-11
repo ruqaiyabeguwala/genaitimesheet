@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gen-AI Timesheet Logger</title>
+<style>
+  :root{
+    --bg:#EEF1F4;
+    --panel:#FFFFFF;
+    --ink:#1B2A41;
+    --ink-soft:#5B6B7F;
+    --line:#D7DEE6;
+    --ai:#0E7C7B;
+    --ai-soft:#DCEFEF;
+    --manual:#5B6B7F;
+    --manual-soft:#E6EAEF;
+    --warn:#C0392B;
+    --ok:#1F7A45;
+    --radius:6px;
+    --mono:"IBM Plex Mono","SFMono-Regular",Consolas,Menlo,monospace;
+    --sans:"IBM Plex Sans",-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{font-size:15px}
+  body{background:var(--bg);color:var(--ink);font-family:var(--sans);line-height:1.45;padding:28px 16px 80px}
+  .wrap{max-width:980px;margin:0 auto}
+
+  header{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:18px}
+  h1{font-size:1.25rem;font-weight:600;letter-spacing:-.01em}
+  h1 .tick{color:var(--ai)}
+  .week-pick{display:flex;align-items:center;gap:8px;font-size:.85rem;color:var(--ink-soft)}
+  .week-pick input{font-family:var(--mono);font-size:.85rem;padding:5px 8px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);color:var(--ink)}
+
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px;margin-bottom:14px}
+  .panel h2{font-size:.8rem;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--ink-soft);margin-bottom:10px}
+
+  textarea{width:100%;min-height:96px;resize:vertical;border:1px solid var(--line);border-radius:var(--radius);padding:10px;font-family:var(--sans);font-size:.95rem;color:var(--ink);background:#FBFCFD}
+  textarea:focus,input:focus,select:focus,button:focus-visible{outline:2px solid var(--ai);outline-offset:1px}
+  .hint{font-size:.78rem;color:var(--ink-soft);margin-top:6px}
+  .hint code{font-family:var(--mono);background:var(--manual-soft);padding:1px 4px;border-radius:3px}
+
+  .btn{font-family:var(--sans);font-size:.88rem;font-weight:600;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:8px 14px;border-radius:var(--radius);cursor:pointer}
+  .btn:hover{border-color:var(--ink-soft)}
+  .btn.primary{background:var(--ink);border-color:var(--ink);color:#fff}
+  .btn.primary:hover{background:#10203a}
+  .btn.ghost{background:transparent}
+  .btn-row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+
+  /* phase expander */
+  .phases{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
+  .phases-label{font-size:.78rem;font-weight:600;color:var(--ink-soft);margin-right:2px}
+  .phases label{display:inline-flex;align-items:center;gap:5px;font-size:.85rem;color:var(--ink);cursor:pointer}
+  .phases input{width:16px;height:16px;accent-color:var(--ai);cursor:pointer}
+
+  /* distribute grid */
+  .dist-grid{display:flex;gap:14px;flex-wrap:wrap;align-items:end}
+  .dist-field{display:flex;flex-direction:column;gap:4px;font-size:.78rem;color:var(--ink-soft)}
+  .dist-field input,.dist-field select{font-family:var(--mono);font-size:.9rem;padding:7px 8px;border:1px solid var(--line);border-radius:var(--radius);background:#FBFCFD;color:var(--ink);min-width:150px}
+
+  /* week meter */
+  .meter{margin-bottom:14px}
+  .meter-top{display:flex;justify-content:space-between;align-items:baseline;font-size:.82rem;margin-bottom:6px}
+  .meter-top .num{font-family:var(--mono);font-weight:600}
+  .meter-bar{height:10px;background:var(--manual-soft);border-radius:5px;overflow:hidden;position:relative}
+  .meter-fill{height:100%;background:var(--ai);width:0%;transition:width .25s ease}
+  .meter-target{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}
+  .meter-note{font-size:.78rem;margin-top:5px;font-family:var(--mono)}
+  .meter-note.over{color:var(--ok)}
+  .meter-note.under{color:var(--warn)}
+  .totals{display:flex;gap:18px;flex-wrap:wrap;font-size:.82rem;color:var(--ink-soft);margin-top:8px}
+  .totals .num{font-family:var(--mono);color:var(--ink);font-weight:600}
+  .totals .bad{color:var(--warn)}
+
+  /* entries table */
+  table{width:100%;border-collapse:collapse;font-size:.86rem}
+  th{font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-soft);text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);font-weight:600}
+  td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+  tr:last-child td{border-bottom:none}
+  td input[type="date"]{font-family:var(--mono);font-size:.8rem;border:1px solid transparent;background:transparent;padding:3px;border-radius:4px;color:var(--ink);max-width:128px}
+  td input[type="date"]:hover{border-color:var(--line);background:#FBFCFD}
+  td select{font-size:.82rem;border:1px solid transparent;background:transparent;padding:3px;border-radius:4px;color:var(--ink);max-width:130px}
+  td select:hover{border-color:var(--line);background:#FBFCFD}
+  td input.title{width:100%;min-width:160px;font-size:.86rem;border:1px solid transparent;background:transparent;padding:3px;border-radius:4px;color:var(--ink)}
+  td input.title:hover{border-color:var(--line);background:#FBFCFD}
+  .min-cell{display:flex;align-items:center;gap:2px}
+  .min-cell input{width:54px;font-family:var(--mono);font-size:.84rem;text-align:right;border:1px solid var(--line);border-radius:4px;padding:3px 5px;background:#FBFCFD;color:var(--ink)}
+  .step{width:20px;height:22px;border:1px solid var(--line);background:var(--panel);border-radius:4px;font-size:.75rem;line-height:1;cursor:pointer;color:var(--ink-soft)}
+  .step:hover{color:var(--ink);border-color:var(--ink-soft)}
+  .split{height:5px;border-radius:3px;overflow:hidden;display:flex;margin-top:4px;min-width:90px}
+  .split .m{background:var(--manual)}
+  .split .a{background:var(--ai)}
+  .del{border:none;background:none;color:var(--ink-soft);cursor:pointer;font-size:1rem;padding:2px 6px;border-radius:4px}
+  .del:hover{color:var(--warn);background:var(--manual-soft)}
+  .empty{color:var(--ink-soft);font-size:.85rem;padding:14px 4px}
+
+  /* output */
+  pre{font-family:var(--mono);font-size:.78rem;background:#FBFCFD;border:1px solid var(--line);border-radius:var(--radius);padding:12px;overflow-x:auto;white-space:pre;color:var(--ink)}
+  .copied{color:var(--ok);font-size:.8rem;margin-left:8px;font-family:var(--mono)}
+
+  /* ---- mobile ---- */
+  @media (max-width:680px){
+    html{font-size:16px}
+    body{padding:14px 10px 56px}
+    header{margin-bottom:14px}
+    .week-pick{width:100%;justify-content:space-between}
+    .week-pick input{flex:0 0 auto}
+    .panel{padding:14px 12px}
+
+    /* bigger tap targets */
+    .btn{padding:11px 16px;font-size:.95rem;flex:1 1 auto;text-align:center}
+    .btn-row{gap:10px}
+    textarea{min-height:120px;font-size:16px}
+
+    /* distribute: each field full width */
+    .dist-grid{flex-direction:column;align-items:stretch;gap:12px}
+    .dist-field{font-size:.85rem}
+    .dist-field input,.dist-field select{min-width:0;width:100%;font-size:16px;padding:11px 10px}
+    #distBtn{align-self:stretch}
+
+    /* table -> stacked cards */
+    table,thead,tbody,tr,td{display:block;width:100%}
+    thead{display:none}
+    tr{border:1px solid var(--line);border-radius:var(--radius);padding:6px 12px 10px;margin-bottom:12px;background:#FBFCFD;position:relative}
+    tr:last-child td{border-bottom:1px solid var(--line)}
+    td{border:none;border-bottom:1px solid var(--line);padding:9px 0;display:flex;align-items:center;justify-content:space-between;gap:12px}
+    td:last-child{border-bottom:none}
+    td::before{content:attr(data-label);font-size:.72rem;text-transform:uppercase;letter-spacing:.05em;color:var(--ink-soft);font-weight:600;flex:0 0 auto}
+
+    /* controls fill the right side */
+    td input[type="date"],td select.f-cat,td select.f-conf{max-width:none;font-size:16px;padding:8px;border:1px solid var(--line);background:#fff;text-align:right}
+    td select.f-conf{min-width:80px}
+    td input.title{min-width:0;text-align:right;font-size:16px;padding:8px;border:1px solid var(--line);background:#fff}
+    td input.title:hover{background:#fff}
+
+    /* min steppers: larger, right-aligned */
+    .min-cell{gap:6px}
+    .min-cell input{width:64px;font-size:16px;padding:8px 6px}
+    .step{width:38px;height:38px;font-size:1.1rem}
+
+    .split{min-width:120px;height:8px}
+
+    /* delete becomes a labeled full-width control */
+    td.del-cell{justify-content:flex-end;padding-top:10px}
+    td.del-cell::before{content:"Remove";color:var(--warn)}
+    .del{font-size:1.4rem;padding:4px 14px}
+
+    pre{font-size:.72rem}
+    .copied{display:block;margin:8px 0 0}
+  }
+
+  @media (prefers-reduced-motion:reduce){
+    .meter-fill{transition:none}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <h1>Gen-AI Timesheet<span class="tick"> /</span> weekly log</h1>
+    <div class="week-pick">
+      <label for="weekEnd">Week ending (Fri)</label>
+      <input type="date" id="weekEnd">
+    </div>
+  </header>
+
+  <div class="panel">
+    <h2>1 · What did you work on this week?</h2>
+    <textarea id="taskInput" placeholder="One task per line, plain language. Examples:&#10;fixed login redirect bug on mobile&#10;implemented bulk export for reports @implementation&#10;wrote test cases for payment retry&#10;reviewed PR for notification service"></textarea>
+    <p class="hint">Optional: force a category with <code>@bug fixing</code> <code>@implementation</code> <code>@test cases</code> <code>@review</code> <code>@documentation</code> <code>@refactoring</code>. Otherwise it's guessed from keywords.</p>
+
+    <div class="phases">
+      <span class="phases-label">Expand each task into phases:</span>
+      <label><input type="checkbox" class="ph" value="investigate" checked> Investigate</label>
+      <label><input type="checkbox" class="ph" value="implement" checked> Implement</label>
+      <label><input type="checkbox" class="ph" value="test" checked> Test</label>
+      <label><input type="checkbox" class="ph" value="review" checked> Review</label>
+      <label><input type="checkbox" class="ph" value="document"> Document</label>
+    </div>
+    <p class="hint" id="phaseHint"></p>
+
+    <div class="btn-row">
+      <button class="btn primary" id="addBtn">Add as entries</button>
+      <button class="btn ghost" id="clearBtn">Clear all entries</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>2 · Distribute your real totals</h2>
+    <p class="hint" style="margin-top:0;margin-bottom:10px">Enter the totals <em>you</em> actually spent this week. It spreads them across all entries, rounded to 5-min steps, totals kept exact. Edit any row afterward.</p>
+    <div class="dist-grid">
+      <label class="dist-field">
+        <span>Gen-AI total (min)</span>
+        <input type="number" id="distAi" min="0" step="30" value="1800">
+      </label>
+      <label class="dist-field">
+        <span>Manual total (min)</span>
+        <input type="number" id="distManual" min="0" step="30" value="2100">
+      </label>
+      <label class="dist-field">
+        <span>Spread</span>
+        <select id="distMode">
+          <option value="even">Even across entries</option>
+          <option value="weighted">Weighted (random-ish)</option>
+        </select>
+      </label>
+      <button class="btn primary" id="distBtn" style="align-self:end">Distribute</button>
+    </div>
+    <p class="hint" id="distWarn" style="color:var(--warn);display:none"></p>
+  </div>
+
+  <div class="panel">
+    <h2>3 · Entries — set your minutes</h2>
+
+    <div class="meter">
+      <div class="meter-top">
+        <span>Gen-AI minutes this week</span>
+        <span class="num" id="aiTotalLabel">0 / 1800</span>
+      </div>
+      <div class="meter-bar">
+        <div class="meter-fill" id="meterFill"></div>
+        <div class="meter-target" style="left:100%"></div>
+      </div>
+      <div class="meter-note" id="meterNote"></div>
+      <div class="totals">
+        <span>Manual total: <span class="num" id="manualTotal">0</span> min</span>
+        <span>Entries: <span class="num" id="entryCount">0</span></span>
+        <span id="manualCheck"></span>
+      </div>
+    </div>
+
+    <div id="tableWrap"></div>
+  </div>
+
+  <div class="panel">
+    <h2>4 · Copy &amp; paste</h2>
+    <div class="btn-row" style="margin-top:0;margin-bottom:10px">
+      <button class="btn primary" id="copyTsv">Copy as TSV (for Excel/Sheets)</button>
+      <button class="btn" id="copyText">Copy as plain text</button>
+      <span class="copied" id="copyMsg"></span>
+    </div>
+    <pre id="preview">No entries yet.</pre>
+  </div>
+
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  var CATEGORIES = ["Bug Fixing","Implementation","Test Cases","Review","Documentation","Refactoring"];
+
+  var KEYWORDS = [
+    {cat:"Bug Fixing",     words:["fix","bug","issue","error","crash","broken","patch","hotfix","defect"]},
+    {cat:"Test Cases",     words:["test","unit test","testcase","coverage","spec","qa"]},
+    {cat:"Review",         words:["review","pr ","pull request","code review","mr "]},
+    {cat:"Documentation",  words:["doc","readme","documentation","wiki","comment"]},
+    {cat:"Refactoring",    words:["refactor","cleanup","clean up","restructure","optimi","rename","migrat"]},
+    {cat:"Implementation", words:["implement","built","build","add","create","develop","feature","integrat","setup","api"]}
+  ];
+
+  var entries = [];
+  var nextId = 1;
+
+  // ---------- date helpers ----------
+  function pad(n){return n<10?"0"+n:""+n}
+  function fmtISO(d){return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate())}
+  function fmtOut(iso){ // DD-MM-YYYY for pasting
+    var p = iso.split("-");
+    return p[2]+"-"+p[1]+"-"+p[0];
+  }
+  function nearestFriday(){
+    var d = new Date();
+    var day = d.getDay(); // 0 Sun .. 5 Fri .. 6 Sat
+    var diff = 5 - day;
+    if(day===6) diff = -1;       // Sat -> yesterday's Friday
+    d.setDate(d.getDate()+diff);
+    return d;
+  }
+  function weekDays(){ // Mon..Fri of selected week
+    var end = new Date(document.getElementById("weekEnd").value + "T00:00:00");
+    if(isNaN(end)) end = nearestFriday();
+    var days = [];
+    for(var i=4;i>=0;i--){
+      var d = new Date(end);
+      d.setDate(end.getDate()-i);
+      days.push(fmtISO(d));
+    }
+    return days;
+  }
+
+  // ---------- category guess ----------
+  function guessCategory(text){
+    var t = " " + text.toLowerCase() + " ";
+    for(var i=0;i<KEYWORDS.length;i++){
+      var k = KEYWORDS[i];
+      for(var j=0;j<k.words.length;j++){
+        if(t.indexOf(k.words[j]) !== -1) return k.cat;
+      }
+    }
+    return "Implementation";
+  }
+  function matchCategory(tag){
+    var t = tag.trim().toLowerCase();
+    for(var i=0;i<CATEGORIES.length;i++){
+      if(CATEGORIES[i].toLowerCase().indexOf(t)===0 || t.indexOf(CATEGORIES[i].toLowerCase())===0) return CATEGORIES[i];
+    }
+    return null;
+  }
+  function titleCase(s){
+    s = s.trim().replace(/\s+/g," ");
+    return s.charAt(0).toUpperCase()+s.slice(1);
+  }
+
+  // ---------- phase expansion ----------
+  // Each work item decomposes into real lifecycle phases.
+  // Title = phase verb + subject; category = the phase's true category.
+  var PHASES = {
+    investigate: {label:"Investigate & reproduce", cat:"Bug Fixing",     pre:"Investigate & reproduce"},
+    implement:   {label:"Implement",               cat:"Implementation", pre:"Implement fix for"},
+    test:        {label:"Test",                    cat:"Test Cases",     pre:"Write test cases for"},
+    review:      {label:"Review",                  cat:"Review",         pre:"Review & validate"},
+    document:    {label:"Document",                cat:"Documentation",  pre:"Document changes for"}
+  };
+  var PHASE_ORDER = ["investigate","implement","test","review","document"];
+
+  // Strip a leading action verb so the statement reads as a subject.
+  function subjectOf(text){
+    var verbs = /^(fixed|fixing|fix|implemented|implementing|implement|added|adding|add|created|creating|create|built|building|build|wrote|writing|write|reviewed|reviewing|review|refactored|refactoring|refactor|resolved|resolving|resolve|patched|patching|patch|worked on|did)\b[\s:,-]*/i;
+    var s = text.replace(verbs, "").trim();
+    return s.length ? s : text;
+  }
+
+  function selectedPhases(){
+    return Array.prototype.slice.call(document.querySelectorAll(".ph"))
+      .filter(function(c){return c.checked})
+      .map(function(c){return c.value})
+      .sort(function(a,b){return PHASE_ORDER.indexOf(a)-PHASE_ORDER.indexOf(b)});
+  }
+
+  function updatePhaseHint(){
+    var n = selectedPhases().length;
+    var hint = document.getElementById("phaseHint");
+    if(n<=1){ hint.textContent = n===1 ? "1 phase selected → 1 row per task (no expansion)." : "No phases selected → 1 row per task as written."; }
+    else { hint.textContent = n + " phases selected → each task becomes " + n + " rows (one per phase)."; }
+  }
+
+  // ---------- add entries ----------
+  function addFromInput(){
+    var raw = document.getElementById("taskInput").value;
+    var lines = raw.split("\n").map(function(l){return l.trim()}).filter(Boolean);
+    if(!lines.length) return;
+    var days = weekDays();
+    var phases = selectedPhases();
+    var slot = entries.length; // running index for date spread
+
+    lines.forEach(function(line){
+      // honor explicit @category override -> no expansion, user was specific
+      var forced = null, title = line;
+      var at = line.lastIndexOf("@");
+      if(at > 0){
+        var maybe = matchCategory(line.slice(at+1));
+        if(maybe){ forced = maybe; title = line.slice(0,at).trim(); }
+      }
+
+      if(forced || phases.length <= 1){
+        var cat = forced || guessCategory(title);
+        entries.push(makeEntry(days[slot % 5], cat, titleCase(title)));
+        slot++;
+      } else {
+        var subject = subjectOf(title);
+        phases.forEach(function(pk){
+          var p = PHASES[pk];
+          entries.push(makeEntry(days[slot % 5], p.cat, titleCase(p.pre + " " + subject)));
+          slot++;
+        });
+      }
+    });
+
+    document.getElementById("taskInput").value = "";
+    render();
+  }
+
+  function makeEntry(date, cat, title){
+    return { id: nextId++, date: date, category: cat, title: title, manual: 0, ai: 0, confidence: 4 };
+  }
+
+  // ---------- render ----------
+  function render(){
+    var wrap = document.getElementById("tableWrap");
+    if(!entries.length){
+      wrap.innerHTML = '<div class="empty">No entries yet. Add tasks above, then fill in your minutes for each.</div>';
+    } else {
+      var html = '<table><thead><tr>'+
+        '<th>Date</th><th>Category</th><th>Title</th>'+
+        '<th>Manual min</th><th>Gen-AI min</th><th>Conf.</th><th>Split</th><th></th>'+
+        '</tr></thead><tbody>';
+      entries.forEach(function(e){
+        var tot = e.manual + e.ai;
+        var mPct = tot ? Math.round(e.manual/tot*100) : 0;
+        html += '<tr data-id="'+e.id+'">'+
+          '<td data-label="Date"><input type="date" class="f-date" value="'+e.date+'"></td>'+
+          '<td data-label="Category"><select class="f-cat">'+CATEGORIES.map(function(c){
+              return '<option'+(c===e.category?' selected':'')+'>'+c+'</option>';
+            }).join("")+'</select></td>'+
+          '<td data-label="Title"><input class="title f-title" value="'+e.title.replace(/"/g,"&quot;")+'"></td>'+
+          '<td data-label="Manual min"><div class="min-cell">'+
+              '<button class="step" data-act="m-15" aria-label="minus 15 manual">−</button>'+
+              '<input type="number" class="f-manual" min="0" step="5" value="'+e.manual+'">'+
+              '<button class="step" data-act="m+15" aria-label="plus 15 manual">+</button>'+
+            '</div></td>'+
+          '<td data-label="Gen-AI min"><div class="min-cell">'+
+              '<button class="step" data-act="a-15" aria-label="minus 15 ai">−</button>'+
+              '<input type="number" class="f-ai" min="0" step="5" value="'+e.ai+'">'+
+              '<button class="step" data-act="a+15" aria-label="plus 15 ai">+</button>'+
+            '</div></td>'+
+          '<td data-label="Confidence"><select class="f-conf">'+[1,2,3,4,5].map(function(c){
+              return '<option'+(c===e.confidence?' selected':'')+'>'+c+'</option>';
+            }).join("")+'</select></td>'+
+          '<td data-label="Split"><div class="split" title="manual vs gen-AI">'+
+              '<div class="m" style="width:'+mPct+'%"></div>'+
+              '<div class="a" style="width:'+(tot?100-mPct:0)+'%"></div>'+
+            '</div></td>'+
+          '<td class="del-cell"><button class="del" title="Remove entry" aria-label="Remove entry">×</button></td>'+
+        '</tr>';
+      });
+      html += '</tbody></table>';
+      wrap.innerHTML = html;
+    }
+    renderTotals();
+    renderPreview();
+  }
+
+  function renderTotals(){
+    var ai=0, manual=0;
+    entries.forEach(function(e){ai+=e.ai; manual+=e.manual});
+    var TARGET = 1800;
+    document.getElementById("aiTotalLabel").textContent = ai + " / " + TARGET;
+    var pct = Math.min(100, ai/TARGET*100);
+    document.getElementById("meterFill").style.width = pct+"%";
+    var note = document.getElementById("meterNote");
+    if(ai >= TARGET){ note.textContent = "Target met ("+(ai-TARGET)+" min over)"; note.className="meter-note over"; }
+    else { note.textContent = (TARGET-ai)+" min short of 1800"; note.className="meter-note under"; }
+    document.getElementById("manualTotal").textContent = manual;
+    document.getElementById("entryCount").textContent = entries.length;
+    var chk = document.getElementById("manualCheck");
+    if(entries.length && manual <= ai){
+      chk.innerHTML = '<span class="bad">Manual total must exceed Gen-AI total</span>';
+    } else { chk.textContent = ""; }
+  }
+
+  function buildRows(){
+    var sorted = entries.slice().sort(function(a,b){return a.date<b.date?-1:a.date>b.date?1:0});
+    return sorted.map(function(e){
+      return [fmtOut(e.date), e.category, e.title, e.manual, e.ai, e.confidence];
+    });
+  }
+
+  function renderPreview(){
+    var pre = document.getElementById("preview");
+    if(!entries.length){ pre.textContent = "No entries yet."; return; }
+    var head = ["Date","Category","Title","Manual Min","Gen-AI Min","Confidence"];
+    var rows = buildRows();
+    var widths = head.map(function(h,i){
+      return Math.max(h.length, Math.max.apply(null, rows.map(function(r){return String(r[i]).length})));
+    });
+    function padRow(r){
+      return r.map(function(c,i){return String(c)+Array(widths[i]-String(c).length+1).join(" ")}).join("  ");
+    }
+    pre.textContent = padRow(head)+"\n"+rows.map(padRow).join("\n");
+  }
+
+  // ---------- distribute ----------
+  // Spread a total across n entries in 5-min steps, sum stays exact.
+  function spread(total, n, mode){
+    if(n<=0) return [];
+    total = Math.max(0, Math.round(total));
+    var weights = [];
+    if(mode==="weighted"){
+      for(var i=0;i<n;i++) weights.push(0.5 + Math.random()); // 0.5..1.5
+    } else {
+      for(var j=0;j<n;j++) weights.push(1);
+    }
+    var wsum = weights.reduce(function(a,b){return a+b},0);
+    // raw share in 5-min units
+    var units = Math.round(total/5);
+    var raw = weights.map(function(w){return w/wsum*units});
+    var floors = raw.map(Math.floor);
+    var used = floors.reduce(function(a,b){return a+b},0);
+    var rem = units - used;
+    // hand out leftover units to the largest fractional parts
+    var order = raw.map(function(v,i){return {i:i,frac:v-Math.floor(v)}})
+                   .sort(function(a,b){return b.frac-a.frac});
+    for(var k=0;k<rem;k++) floors[order[k % n].i]++;
+    return floors.map(function(u){return u*5});
+  }
+
+  function distribute(){
+    var warn = document.getElementById("distWarn");
+    warn.style.display="none";
+    if(!entries.length){
+      warn.textContent="Add some entries first."; warn.style.display="block"; return;
+    }
+    var ai = parseInt(document.getElementById("distAi").value||"0",10);
+    var manual = parseInt(document.getElementById("distManual").value||"0",10);
+    var mode = document.getElementById("distMode").value;
+    if(manual <= ai){
+      warn.textContent="Manual total should exceed Gen-AI total — adjust before distributing."; warn.style.display="block";
+    }
+    var aiParts = spread(ai, entries.length, mode);
+    var manualParts = spread(manual, entries.length, mode);
+    entries.forEach(function(e,i){ e.ai=aiParts[i]; e.manual=manualParts[i]; });
+    render();
+  }
+
+  // ---------- copy ----------
+  function copy(text){
+    var msg = document.getElementById("copyMsg");
+    function ok(){ msg.textContent="Copied"; setTimeout(function(){msg.textContent=""},1800); }
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(ok, function(){fallback()});
+    } else fallback();
+    function fallback(){
+      var ta=document.createElement("textarea");
+      ta.value=text; document.body.appendChild(ta); ta.select();
+      try{document.execCommand("copy"); ok();}catch(e){msg.textContent="Copy failed — select the preview manually";}
+      document.body.removeChild(ta);
+    }
+  }
+
+  // ---------- events ----------
+  document.getElementById("addBtn").addEventListener("click", addFromInput);
+  document.getElementById("clearBtn").addEventListener("click", function(){
+    if(entries.length && confirm("Remove all entries?")){ entries=[]; render(); }
+  });
+  document.getElementById("weekEnd").addEventListener("change", render);
+  document.getElementById("distBtn").addEventListener("click", distribute);
+  Array.prototype.slice.call(document.querySelectorAll(".ph")).forEach(function(c){
+    c.addEventListener("change", updatePhaseHint);
+  });
+
+  document.getElementById("copyTsv").addEventListener("click", function(){
+    if(!entries.length) return;
+    var rows = buildRows();
+    copy(["Date\tCategory\tTitle\tManual Min\tGen-AI Min\tConfidence"]
+      .concat(rows.map(function(r){return r.join("\t")})).join("\n"));
+  });
+  document.getElementById("copyText").addEventListener("click", function(){
+    if(!entries.length) return;
+    copy(document.getElementById("preview").textContent);
+  });
+
+  document.getElementById("tableWrap").addEventListener("input", function(ev){
+    var tr = ev.target.closest("tr"); if(!tr) return;
+    var e = entries.find(function(x){return x.id==tr.getAttribute("data-id")}); if(!e) return;
+    if(ev.target.classList.contains("f-date")) e.date = ev.target.value;
+    else if(ev.target.classList.contains("f-cat")) e.category = ev.target.value;
+    else if(ev.target.classList.contains("f-title")) e.title = ev.target.value;
+    else if(ev.target.classList.contains("f-manual")) e.manual = Math.max(0, parseInt(ev.target.value||"0",10));
+    else if(ev.target.classList.contains("f-ai")) e.ai = Math.max(0, parseInt(ev.target.value||"0",10));
+    else if(ev.target.classList.contains("f-conf")) e.confidence = parseInt(ev.target.value,10);
+    renderTotals(); renderPreview();
+    // update split bar without full re-render
+    var tot=e.manual+e.ai, mPct=tot?Math.round(e.manual/tot*100):0;
+    var split=tr.querySelector(".split");
+    if(split){split.children[0].style.width=mPct+"%";split.children[1].style.width=(tot?100-mPct:0)+"%";}
+  });
+
+  document.getElementById("tableWrap").addEventListener("click", function(ev){
+    var tr = ev.target.closest("tr"); if(!tr) return;
+    var e = entries.find(function(x){return x.id==tr.getAttribute("data-id")}); if(!e) return;
+    if(ev.target.classList.contains("del")){
+      entries = entries.filter(function(x){return x!==e});
+      render(); return;
+    }
+    var act = ev.target.getAttribute("data-act");
+    if(!act) return;
+    if(act==="m+15") e.manual+=15;
+    if(act==="m-15") e.manual=Math.max(0,e.manual-15);
+    if(act==="a+15") e.ai+=15;
+    if(act==="a-15") e.ai=Math.max(0,e.ai-15);
+    render();
+  });
+
+  // init
+  document.getElementById("weekEnd").value = fmtISO(nearestFriday());
+  updatePhaseHint();
+  render();
+})();
+</script>
+</body>
+</html>
