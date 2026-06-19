@@ -159,9 +159,12 @@
 
   <header>
     <h1>Gen-AI Timesheet<span class="tick"> /</span> weekly log</h1>
-    <div class="week-pick">
-      <label for="weekEnd">Week ending (Fri)</label>
-      <input type="date" id="weekEnd">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <a href="punch.html" style="font-size:.82rem;color:var(--ai);text-decoration:none;border:1px solid var(--line);padding:5px 11px;border-radius:var(--radius)">&#8594; Daily Punch Tracker</a>
+      <div class="week-pick">
+        <label for="weekEnd">Week ending (Fri)</label>
+        <input type="date" id="weekEnd">
+      </div>
     </div>
   </header>
 
@@ -259,6 +262,8 @@
     {cat:"Refactoring",    words:["refactor","cleanup","clean up","restructure","optimi","rename","migrat"]},
     {cat:"Implementation", words:["implement","built","build","add","create","develop","feature","integrat","setup","api"]}
   ];
+
+  var AI_MAX_RATIO = 0.65; // AI time must be at most 65% of manual time
 
   var entries = [];
   var nextId = 1;
@@ -382,6 +387,12 @@
     render();
   }
 
+  function capAi(ai, manual){
+    if(manual <= 0) return 0;
+    var max = Math.floor(manual * AI_MAX_RATIO / 5) * 5;
+    return Math.min(ai, max);
+  }
+
   function makeEntry(date, cat, title){
     return { id: nextId++, date: date, category: cat, title: title, manual: 0, ai: 0, confidence: 4 };
   }
@@ -445,8 +456,8 @@
     document.getElementById("manualTotal").textContent = manual;
     document.getElementById("entryCount").textContent = entries.length;
     var chk = document.getElementById("manualCheck");
-    if(entries.length && manual <= ai){
-      chk.innerHTML = '<span class="bad">Manual total must exceed Gen-AI total</span>';
+    if(entries.length && ai > manual * AI_MAX_RATIO){
+      chk.innerHTML = '<span class="bad">Gen-AI total must be significantly less than manual total (&le;65%)</span>';
     } else { chk.textContent = ""; }
   }
 
@@ -505,8 +516,12 @@
     var ai = parseInt(document.getElementById("distAi").value||"0",10);
     var manual = parseInt(document.getElementById("distManual").value||"0",10);
     var mode = document.getElementById("distMode").value;
-    if(manual <= ai){
-      warn.textContent="Manual total should exceed Gen-AI total — adjust before distributing."; warn.style.display="block";
+    var maxAiTotal = Math.floor(manual * AI_MAX_RATIO / 5) * 5;
+    if(ai > maxAiTotal){
+      ai = maxAiTotal;
+      document.getElementById("distAi").value = ai;
+      warn.textContent="Gen-AI total capped to " + ai + " min (65% of manual) — AI hours must be significantly less than manual.";
+      warn.style.display="block";
     }
     var aiParts = spread(ai, entries.length, mode);
     var manualParts = spread(manual, entries.length, mode);
@@ -557,8 +572,16 @@
     if(ev.target.classList.contains("f-date")) e.date = ev.target.value;
     else if(ev.target.classList.contains("f-cat")) e.category = ev.target.value;
     else if(ev.target.classList.contains("f-title")) e.title = ev.target.value;
-    else if(ev.target.classList.contains("f-manual")) e.manual = Math.max(0, parseInt(ev.target.value||"0",10));
-    else if(ev.target.classList.contains("f-ai")) e.ai = Math.max(0, parseInt(ev.target.value||"0",10));
+    else if(ev.target.classList.contains("f-manual")){
+      e.manual = Math.max(0, parseInt(ev.target.value||"0",10));
+      var capped = capAi(e.ai, e.manual);
+      if(capped !== e.ai){ e.ai = capped; var aiIn = tr.querySelector(".f-ai"); if(aiIn) aiIn.value = e.ai; }
+    }
+    else if(ev.target.classList.contains("f-ai")){
+      var raw = Math.max(0, parseInt(ev.target.value||"0",10));
+      e.ai = capAi(raw, e.manual);
+      if(e.ai !== raw) ev.target.value = e.ai;
+    }
     else if(ev.target.classList.contains("f-conf")) e.confidence = parseInt(ev.target.value,10);
     renderTotals(); renderPreview();
     // update split bar without full re-render
@@ -577,8 +600,8 @@
     var act = ev.target.getAttribute("data-act");
     if(!act) return;
     if(act==="m+15") e.manual+=15;
-    if(act==="m-15") e.manual=Math.max(0,e.manual-15);
-    if(act==="a+15") e.ai+=15;
+    if(act==="m-15"){ e.manual=Math.max(0,e.manual-15); e.ai=capAi(e.ai,e.manual); }
+    if(act==="a+15") e.ai=capAi(e.ai+15, e.manual);
     if(act==="a-15") e.ai=Math.max(0,e.ai-15);
     render();
   });
