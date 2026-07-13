@@ -191,21 +191,17 @@
 
   <div class="panel">
     <h2>2 · Distribute your real totals</h2>
-    <p class="hint" style="margin-top:0;margin-bottom:10px">Enter the totals <em>you</em> actually spent this week. It spreads them across all entries, rounded to 5-min steps, totals kept exact. Edit any row afterward.</p>
+    <p class="hint" style="margin-top:0;margin-bottom:10px">Enter the Gen-AI total <em>you</em> actually spent this week (capped at 6h/day, 30h/week). Manual minutes are decided for you automatically. Spreads across all entries, rounded to 5-min steps, totals kept exact. Edit any row afterward.</p>
     <div class="dist-grid">
       <label class="dist-field">
         <span>Gen-AI total (min)</span>
         <input type="number" id="distAi" min="0" step="30" value="1800">
       </label>
       <label class="dist-field">
-        <span>Manual total (min)</span>
-        <input type="number" id="distManual" min="0" step="30" value="2100">
-      </label>
-      <label class="dist-field">
         <span>Spread</span>
         <select id="distMode">
           <option value="even">Even across entries</option>
-          <option value="weighted">Weighted (random-ish)</option>
+          <option value="weighted" selected>Weighted (random-ish)</option>
         </select>
       </label>
       <button class="btn primary" id="distBtn" style="align-self:end">Distribute</button>
@@ -263,7 +259,10 @@
     {cat:"Implementation", words:["implement","built","build","add","create","develop","feature","integrat","setup","api"]}
   ];
 
-  var AI_MAX_RATIO = 0.65; // AI time must be at most 65% of manual time
+  var AI_DAILY_MAX = 360;        // Gen-AI minutes must not exceed 6h per day
+  var AI_WEEKLY_MAX = 1800;      // Gen-AI minutes must not exceed 30h per week (5 days)
+  var MANUAL_MIN_PER_ENTRY = 30;  // auto-decided manual minutes, lower bound
+  var MANUAL_MAX_PER_ENTRY = 240; // auto-decided manual minutes, upper bound
 
   var entries = [];
   var nextId = 1;
@@ -387,9 +386,19 @@
     render();
   }
 
-  function capAi(ai, manual){
-    if(manual <= 0) return 0;
-    var max = Math.floor(manual * AI_MAX_RATIO / 5) * 5;
+  // Cap a candidate AI value for one entry so the day stays <=360 min
+  // and the week stays <=1800 min, accounting for every other entry's AI minutes.
+  function capAiForEntry(entry, ai){
+    ai = Math.max(0, ai);
+    var sameDayOther = 0, weekOther = 0;
+    entries.forEach(function(e){
+      if(e===entry) return;
+      weekOther += e.ai;
+      if(e.date===entry.date) sameDayOther += e.ai;
+    });
+    var dayRoom = Math.max(0, AI_DAILY_MAX - sameDayOther);
+    var weekRoom = Math.max(0, AI_WEEKLY_MAX - weekOther);
+    var max = Math.floor(Math.min(dayRoom, weekRoom) / 5) * 5;
     return Math.min(ai, max);
   }
 
@@ -446,18 +455,23 @@
   function renderTotals(){
     var ai=0, manual=0;
     entries.forEach(function(e){ai+=e.ai; manual+=e.manual});
-    var TARGET = 1800;
+    var TARGET = AI_WEEKLY_MAX;
     document.getElementById("aiTotalLabel").textContent = ai + " / " + TARGET;
     var pct = Math.min(100, ai/TARGET*100);
     document.getElementById("meterFill").style.width = pct+"%";
     var note = document.getElementById("meterNote");
     if(ai >= TARGET){ note.textContent = "Target met ("+(ai-TARGET)+" min over)"; note.className="meter-note over"; }
-    else { note.textContent = (TARGET-ai)+" min short of 1800"; note.className="meter-note under"; }
+    else { note.textContent = (TARGET-ai)+" min short of "+TARGET; note.className="meter-note under"; }
     document.getElementById("manualTotal").textContent = manual;
     document.getElementById("entryCount").textContent = entries.length;
     var chk = document.getElementById("manualCheck");
-    if(entries.length && ai > manual * AI_MAX_RATIO){
-      chk.innerHTML = '<span class="bad">Gen-AI total must be significantly less than manual total (&le;65%)</span>';
+    var byDay = {};
+    entries.forEach(function(e){ byDay[e.date] = (byDay[e.date]||0) + e.ai; });
+    var overDay = Object.keys(byDay).some(function(d){return byDay[d] > AI_DAILY_MAX});
+    if(overDay){
+      chk.innerHTML = '<span class="bad">A day exceeds the 6h (360 min) Gen-AI cap</span>';
+    } else if(ai > AI_WEEKLY_MAX){
+      chk.innerHTML = '<span class="bad">Gen-AI total exceeds the 30h (1800 min) weekly cap</span>';
     } else { chk.textContent = ""; }
   }
 
@@ -507,6 +521,60 @@
     return floors.map(function(u){return u*5});
   }
 
+  // Like spread(), but no single bucket may exceed `cap` minutes.
+  // Allocates one 5-min unit at a time so the total always lands exactly
+  // on `total` (clamped to cap*n) without ever overshooting a bucket's cap.
+  function spreadCapped(total, n, cap, mode){
+    if(n<=0) return [];
+    total = Math.min(Math.max(0, Math.round(total)), cap*n);
+    var units = Math.round(total/5);
+    var capUnits = Math.floor(cap/5);
+    var alloc = new Array(n).fill(0);
+    var weights = [];
+    if(mode==="weighted"){
+      for(var i=0;i<n;i++) weights.push(0.5 + Math.random());
+    } else {
+      for(var j=0;j<n;j++) weights.push(1);
+    }
+    var rrIdx = 0;
+    for(var u=0;u<units;u++){
+      var candidates = [];
+      for(var k=0;k<n;k++){ if(alloc[k] < capUnits) candidates.push(k); }
+      if(!candidates.length) break; // unreachable: total<=cap*n guarantees room
+      var chosen;
+      if(mode==="weighted"){
+        var wsum = candidates.reduce(function(s,idx){return s+weights[idx]},0);
+        var r = Math.random()*wsum;
+        chosen = candidates[0];
+        for(var c=0;c<candidates.length;c++){
+          r -= weights[candidates[c]];
+          if(r<=0){ chosen = candidates[c]; break; }
+        }
+      } else {
+        chosen = candidates[rrIdx % candidates.length];
+        rrIdx++;
+      }
+      alloc[chosen]++;
+    }
+    return alloc.map(function(u){return u*5});
+  }
+
+  // Manual minutes are auto-decided — any value is fine, so generate a
+  // plausible per-entry total instead of asking the user to type one.
+  function decideManual(n, mode){
+    var vals = [];
+    for(var i=0;i<n;i++){
+      var v;
+      if(mode==="weighted"){
+        v = MANUAL_MIN_PER_ENTRY + Math.random()*(MANUAL_MAX_PER_ENTRY-MANUAL_MIN_PER_ENTRY);
+      } else {
+        v = (MANUAL_MIN_PER_ENTRY+MANUAL_MAX_PER_ENTRY)/2;
+      }
+      vals.push(Math.round(v/5)*5);
+    }
+    return vals;
+  }
+
   function distribute(){
     var warn = document.getElementById("distWarn");
     warn.style.display="none";
@@ -514,18 +582,31 @@
       warn.textContent="Add some entries first."; warn.style.display="block"; return;
     }
     var ai = parseInt(document.getElementById("distAi").value||"0",10);
-    var manual = parseInt(document.getElementById("distManual").value||"0",10);
     var mode = document.getElementById("distMode").value;
-    var maxAiTotal = Math.floor(manual * AI_MAX_RATIO / 5) * 5;
-    if(ai > maxAiTotal){
-      ai = maxAiTotal;
-      document.getElementById("distAi").value = ai;
-      warn.textContent="Gen-AI total capped to " + ai + " min (65% of manual) — AI hours must be significantly less than manual.";
+
+    var dates = [];
+    entries.forEach(function(e){ if(dates.indexOf(e.date)===-1) dates.push(e.date); });
+
+    var weeklyCap = Math.min(ai, AI_WEEKLY_MAX, dates.length*AI_DAILY_MAX);
+    if(ai > weeklyCap){
+      document.getElementById("distAi").value = weeklyCap;
+      warn.textContent="Gen-AI total capped to " + weeklyCap + " min (6h/day, 30h/week limit).";
       warn.style.display="block";
     }
-    var aiParts = spread(ai, entries.length, mode);
-    var manualParts = spread(manual, entries.length, mode);
-    entries.forEach(function(e,i){ e.ai=aiParts[i]; e.manual=manualParts[i]; });
+
+    var dayTotals = spreadCapped(weeklyCap, dates.length, AI_DAILY_MAX, mode);
+    var dayAiMap = {};
+    dates.forEach(function(d,i){ dayAiMap[d]=dayTotals[i]; });
+
+    dates.forEach(function(d){
+      var dayEntries = entries.filter(function(e){return e.date===d});
+      var parts = spread(dayAiMap[d], dayEntries.length, mode);
+      dayEntries.forEach(function(e,i){ e.ai = parts[i]; });
+    });
+
+    var manualVals = decideManual(entries.length, mode);
+    entries.forEach(function(e,i){ e.manual = manualVals[i]; });
+
     render();
   }
 
@@ -569,17 +650,19 @@
   document.getElementById("tableWrap").addEventListener("input", function(ev){
     var tr = ev.target.closest("tr"); if(!tr) return;
     var e = entries.find(function(x){return x.id==tr.getAttribute("data-id")}); if(!e) return;
-    if(ev.target.classList.contains("f-date")) e.date = ev.target.value;
+    if(ev.target.classList.contains("f-date")){
+      e.date = ev.target.value;
+      var cappedDate = capAiForEntry(e, e.ai);
+      if(cappedDate !== e.ai){ e.ai = cappedDate; var aiIn0 = tr.querySelector(".f-ai"); if(aiIn0) aiIn0.value = e.ai; }
+    }
     else if(ev.target.classList.contains("f-cat")) e.category = ev.target.value;
     else if(ev.target.classList.contains("f-title")) e.title = ev.target.value;
     else if(ev.target.classList.contains("f-manual")){
       e.manual = Math.max(0, parseInt(ev.target.value||"0",10));
-      var capped = capAi(e.ai, e.manual);
-      if(capped !== e.ai){ e.ai = capped; var aiIn = tr.querySelector(".f-ai"); if(aiIn) aiIn.value = e.ai; }
     }
     else if(ev.target.classList.contains("f-ai")){
       var raw = Math.max(0, parseInt(ev.target.value||"0",10));
-      e.ai = capAi(raw, e.manual);
+      e.ai = capAiForEntry(e, raw);
       if(e.ai !== raw) ev.target.value = e.ai;
     }
     else if(ev.target.classList.contains("f-conf")) e.confidence = parseInt(ev.target.value,10);
@@ -600,8 +683,8 @@
     var act = ev.target.getAttribute("data-act");
     if(!act) return;
     if(act==="m+15") e.manual+=15;
-    if(act==="m-15"){ e.manual=Math.max(0,e.manual-15); e.ai=capAi(e.ai,e.manual); }
-    if(act==="a+15") e.ai=capAi(e.ai+15, e.manual);
+    if(act==="m-15") e.manual=Math.max(0,e.manual-15);
+    if(act==="a+15") e.ai=capAiForEntry(e, e.ai+15);
     if(act==="a-15") e.ai=Math.max(0,e.ai-15);
     render();
   });
